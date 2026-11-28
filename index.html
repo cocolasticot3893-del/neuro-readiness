@@ -759,6 +759,11 @@ function finishProtocol() {
 
   saveToHistory(lastSessionMetrics);
 
+  const sncFlag = zScore < -1.2 ? 'RED' : (zScore < -0.5 ? 'AMBER' : 'GREEN');
+  import('./ecosystemLedger.js')
+    .then((m) => m.updateReadinessFlags({ snc: sncFlag }))
+    .catch(() => {});
+
   document.getElementById('res-zscore').textContent = (zScore >= 0 ? '+' : '') + zScore;
   document.getElementById('res-zscore').style.color = zScore < -1.2 ? '#ff1744' : (zScore < -0.5 ? '#ffb300' : '#00e676');
   document.getElementById('res-pvt-med').textContent = `${pvtMedian} ms`;
@@ -897,6 +902,95 @@ window.addEventListener('DOMContentLoaded', () => {
   triggerMacroDroid('on');
   runDisplayHzProbe();
 });
+</script>
+<script defer src="./gemini-help-widget.js"></script>
+<script>
+  (function () {
+    function initHelpWidget() {
+      if (!window.GeminiHelpWidget) return;
+      window.GeminiHelpWidget.init({
+        appName: "NeuroReadiness 90s",
+        appSubtitle: "NASA PVT-B (60s) & Stroop Dynamique (30s)",
+        mode: "client",
+        manual: {
+          summary: "PWA de métrologie neuro-cognitive matinale Combo 90s avec sonde de fréquence d'affichage (90/120 Hz), calcul du Readiness Z-Score sur 28 jours et push Intervals.icu.",
+          sections: [
+            {
+              icon: "⚡",
+              title: "Verrouillage Hz & Posture",
+              items: [
+                "Sonde requestAnimationFrame : vise ≥ 75 Hz (badge vert 90/120 Hz VERROUILLÉ).",
+                "Si bridé à 60 Hz (économiseur d'énergie), utiliser ⚡ Forcer 90/120Hz via MacroDroid ou Ignorer (60Hz).",
+                "Exécuter le matin après HRV & Handgrip, pouce à 5 mm de l'écran."
+              ]
+            },
+            {
+              icon: "🧠",
+              title: "Protocole Combo 90s",
+              items: [
+                "Phase 1 (60 s) : NASA PVT-B (ISI aléatoire 1,5–3,5 s, seuil Lapse > 355 ms, détection faux départs).",
+                "Phase 2 (30 s) : Stroop Dynamique Incongruent avec 4 boutons mélangés à chaque essai.",
+                "Bilan : Readiness Z-Score (0.6×Z_PVT + 0.4×Z_Stroop vs baseline 28j), 1/RT, Lapses et Stroop IES."
+              ]
+            },
+            {
+              icon: "⚙️",
+              title: "API Intervals.icu, MacroDroid & CSV",
+              items: [
+                "⚙️ API & Macro : Athlete ID, Clé API, Custom Fields (PvtMedian,PvtLapses,StroopIES,CognitiveZ) et résumé Comments.",
+                "Webhooks MacroDroid perf_on / perf_off et durées personnalisables (défaut 60,30).",
+                "Bouton 📥 Exporter Historique Local (CSV) depuis l'écran résultats (clé neuro_history)."
+              ]
+            }
+          ],
+          quickQuestions: [
+            "Comment interpréter le Readiness Z-Score et le Stroop IES ?",
+            "Pourquoi l'écran doit-il être à 90/120 Hz ?",
+            "Comment configurer les champs Wellness et MacroDroid ?"
+          ]
+        },
+        quickActions: [
+          "Analyse mon dernier bilan cortical et mon Z-Score",
+          "Compare PVT-B Médian et Stroop IES sur les derniers jours",
+          "Mon écran est bridé à 60 Hz, que faire ?"
+        ],
+        systemPrompt: "Tu es l'assistant neuro-métrologique de NeuroReadiness 90s. Aide l'utilisateur à calibrer l'affichage 90/120 Hz, exécuter le protocole NASA PVT-B + Stroop Dynamique, configurer Intervals.icu/MacroDroid et interpréter Readiness Z-Score, 1/RT, Lapses (>355 ms) et Stroop IES.",
+        getContext: function () {
+          var getText = function (id) {
+            var el = document.getElementById(id);
+            return el ? el.textContent.trim() : "--";
+          };
+          var lines = [
+            "Affichage: " + getText("hz-badge") + " (" + getText("frame-time") + ")",
+            "Baseline 28j -> PVT: " + getText("home-base-pvt") + " | Stroop IES: " + getText("home-base-ies"),
+            "Dernier résultat affiché -> Z-Score: " + getText("res-zscore") +
+              " | PVT Médian: " + getText("res-pvt-med") +
+              " | 1/RT: " + getText("res-pvt-speed") +
+              " | Lapses/Faux: " + getText("res-lapses") +
+              " | Stroop IES: " + getText("res-stroop-ies") +
+              " | Précision: " + getText("res-stroop-acc")
+          ];
+          try {
+            var hist = JSON.parse(localStorage.getItem("neuro_history") || "[]");
+            if (Array.isArray(hist) && hist.length) {
+              var recent = hist.slice(-5).map(function (h) {
+                return h.date + ": Z=" + h.zScore + ", PVT=" + h.pvtMedian + "ms, Lapses=" + h.pvtLapses + ", IES=" + h.stroopIES + "ms";
+              });
+              lines.push("Historique récent:\n" + recent.join("\n"));
+            }
+          } catch (_e) {}
+          return lines.join("\n");
+        }
+      });
+    }
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", initHelpWidget, { once: true });
+    } else if (window.GeminiHelpWidget) {
+      initHelpWidget();
+    } else {
+      window.addEventListener("load", initHelpWidget, { once: true });
+    }
+  })();
 </script>
 </body>
 </html>

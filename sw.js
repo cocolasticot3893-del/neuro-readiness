@@ -1,8 +1,10 @@
-const CACHE_NAME = 'neuro-cache-v6';
+const CACHE_NAME = 'neuro-cache-v8';
 const ASSETS = [
   './',
   './index.html',
   './poker.html',
+  './ecosystemLedger.js',
+  './gemini-help-widget.js',
   './manifest.json',
   './manifest_poker.json'
 ];
