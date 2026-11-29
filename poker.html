@@ -43,7 +43,7 @@
       background-color: var(--bg);
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
-      overflow: hidden;
+      overflow-x: clip;
       display: flex;
       flex-direction: column;
     }
@@ -263,6 +263,8 @@
       margin-top: 10px;
       letter-spacing: 0.5px;
     }
+    body.test-active #gemini-help-widget-host { display: none !important; }
+    #macro-diag { margin-top: 8px; font-size: 0.78rem; color: #cbd5e1; background: rgba(0,0,0,0.28); padding: 8px; border-radius: 6px; display: none; white-space: pre-line; font-family: monospace; }
   </style>
 </head>
 <body>
@@ -286,6 +288,7 @@
             <button class="btn-secondary" style="margin-top:0; border-color:var(--accent); color:var(--accent);" onclick="triggerMacroDroid('on')">⚡ Forcer 90/120Hz via MacroDroid</button>
             <button class="btn-secondary" style="margin-top:0;" onclick="bypassHzLock()">Ignorer (60Hz)</button>
           </div>
+          <div id="macro-diag"></div>
         </div>
 
         <div class="card">
@@ -443,6 +446,7 @@ function runDisplayHzProbe() {
       requestAnimationFrame(sampleFrame);
     } else {
       const avgFrameMs = (now - startTime) / frames;
+      lastMeasuredFrameMs = avgFrameMs;
       detectedHz = Math.round(1000 / avgFrameMs);
       updateHzStatusUI(detectedHz, avgFrameMs);
       if (document.getElementById('screen-home').classList.contains('active')) {
@@ -481,14 +485,84 @@ function bypassHzLock() {
   updateHzStatusUI(detectedHz, 1000 / detectedHz);
 }
 
-async function triggerMacroDroid(mode) {
+let ecoDisabledForTest = false;
+let lastMeasuredFrameMs = 16.7;
+
+function measureDisplayHzOnce() {
+  return new Promise((resolve) => {
+    let frames = 0;
+    const startTime = performance.now();
+    function sample(now) {
+      frames++;
+      if (frames <= 45) {
+        requestAnimationFrame(sample);
+      } else {
+        const avgFrameMs = (now - startTime) / frames;
+        const hz = Math.round(1000 / avgFrameMs);
+        lastMeasuredFrameMs = avgFrameMs;
+        detectedHz = hz;
+        updateHzStatusUI(hz, avgFrameMs);
+        resolve({ hz, frameMs: avgFrameMs });
+      }
+    }
+    requestAnimationFrame(sample);
+  });
+}
+
+function setMacroDiag(msg) {
+  const el = document.getElementById('macro-diag');
+  if (el) {
+    el.style.display = 'block';
+    el.textContent = msg;
+  }
+  console.info('[PokerReadiness][MacroDroid]', msg);
+}
+
+async function triggerMacroDroid(mode, { isUserAction = true } = {}) {
   const cfg = getSettings();
   const url = mode === 'on' ? cfg.macroOn : cfg.macroOff;
-  if (!url) return;
+  const beforeHz = detectedHz;
+  const beforeMs = lastMeasuredFrameMs.toFixed(1);
+
+  if (!url) {
+    if (isUserAction) {
+      setMacroDiag(`Avant : ${beforeHz} Hz (${beforeMs} ms/frame)\nStatut : URL MacroDroid (${mode}) non configurée dans ⚙️.`);
+    }
+    return false;
+  }
+
   try {
-    await fetch(url, { mode: 'no-cors', cache: 'no-store' });
-    if (mode === 'on') setTimeout(runDisplayHzProbe, 600);
-  } catch (e) {}
+    if (isUserAction && mode === 'on') {
+      setMacroDiag(`Avant : ${beforeHz} Hz (${beforeMs} ms/frame)\nEnvoi webhook MacroDroid (${mode})...`);
+    }
+    await fetch(url, { mode: 'no-cors', cache: 'no-store', keepalive: true });
+    if (mode === 'on') {
+      ecoDisabledForTest = true;
+      await new Promise((r) => setTimeout(r, 800));
+      const after = await measureDisplayHzOnce();
+      const statusNote = after.hz >= 75
+        ? 'OK : passage haute fréquence détecté.'
+        : 'Toujours bridé (~60 Hz) : vérifie MacroDroid, permissions ou économiseur système.';
+      if (isUserAction) {
+        setMacroDiag(`Avant : ${beforeHz} Hz (${beforeMs} ms/frame)\nWebhook envoyé (no-cors) → Après : ${after.hz} Hz (${after.frameMs.toFixed(1)} ms/frame)\n${statusNote}`);
+      }
+    } else if (mode === 'off') {
+      ecoDisabledForTest = false;
+    }
+    return true;
+  } catch (e) {
+    if (isUserAction) {
+      setMacroDiag(`Avant : ${beforeHz} Hz (${beforeMs} ms/frame)\nÉchec webhook (${mode}) : ${e.message || e}`);
+    }
+    return false;
+  }
+}
+
+function restoreEcoModeIfNeeded() {
+  if (ecoDisabledForTest) {
+    return triggerMacroDroid('off', { isUserAction: false });
+  }
+  return Promise.resolve(false);
 }
 
 const COLORS = [
@@ -792,7 +866,7 @@ function finishPokerProtocol() {
   refreshPokerHomeBaselines();
 
   pushToIntervals().finally(() => {
-    triggerMacroDroid('off');
+    restoreEcoModeIfNeeded();
   });
 }
 
@@ -894,17 +968,58 @@ function exportHistoryCSV() {
 }
 
 function toggleScreen(id) {
+  const wasTestActive = document.getElementById('screen-test')?.classList.contains('active');
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
   document.getElementById(id).classList.add('active');
+  const isTestActive = id === 'screen-test';
+  const showHelpAndGemini = !isTestActive;
+  document.body.classList.toggle('test-active', isTestActive);
+  if (window.GeminiHelpWidget && typeof window.GeminiHelpWidget.setVisible === 'function') {
+    window.GeminiHelpWidget.setVisible(showHelpAndGemini);
+  }
+  if (wasTestActive && !isTestActive && id !== 'screen-results') {
+    restoreEcoModeIfNeeded();
+  }
   if (id === 'screen-home') runDisplayHzProbe();
 }
 
 window.addEventListener('DOMContentLoaded', () => {
   loadSettings();
   refreshPokerHomeBaselines();
-  triggerMacroDroid('on');
+  triggerMacroDroid('on', { isUserAction: false });
   runDisplayHzProbe();
 });
+window.addEventListener('pagehide', () => { restoreEcoModeIfNeeded(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') restoreEcoModeIfNeeded();
+});
+</script>
+<script defer src="./gemini-help-widget.js"></script>
+<script>
+  (function () {
+    function initHelpWidget() {
+      if (!window.GeminiHelpWidget) return;
+      window.GeminiHelpWidget.init({
+        appName: "PokerReadiness 90s",
+        appSubtitle: "Anti-Tilt Gatekeeper (PVT-B & Stroop)",
+        mode: "client",
+        manual: {
+          summary: "PWA pré-session Poker combinant NASA PVT-B (60s) et Stroop Dynamique (30s) avec Z-Score soir et décision multi-tabling.",
+          sections: [
+            { icon: "⚡", title: "Calibrage 90/120 Hz", items: ["Vérifie le verrouillage haute fréquence avant le test.", "Utilise MacroDroid ou Ignorer (60Hz) si bridé."] },
+            { icon: "♠️", title: "Matrice ChipEV", items: ["Z >= -0.5 : Multi-tabling EV+.", "-1.2 <= Z < -0.5 : Jeu ABC réduit.", "Z < -1.2 : Stop session (risque tilt)."] }
+          ]
+        }
+      });
+    }
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", initHelpWidget, { once: true });
+    } else if (window.GeminiHelpWidget) {
+      initHelpWidget();
+    } else {
+      window.addEventListener("load", initHelpWidget, { once: true });
+    }
+  })();
 </script>
 </body>
 </html>

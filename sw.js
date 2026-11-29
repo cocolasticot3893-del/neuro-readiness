@@ -1,4 +1,4 @@
-const CACHE_NAME = 'neuro-cache-v8';
+﻿const CACHE_NAME = 'neuro-cache-v11';
 const ASSETS = [
   './',
   './index.html',
